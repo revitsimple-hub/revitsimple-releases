@@ -1,0 +1,48 @@
+# Публикация выпуска Revit Simple.
+# Агент сборки выкладывает файлы выпуска во временную ветку upload/<версия> (папка release/: установщик, пакет обновления,
+# SHA256SUMS, notes.md). Задача проверяет контрольные суммы, создаёт выпуск v<версия> на основе main
+# (версия с «-», например 0.1.0-beta.1, — предварительный выпуск, канал beta) и удаляет временную ветку,
+# чтобы файлы не оставались в истории репозитория.
+name: Публикация выпуска
+
+on:
+  push:
+    branches: ['upload/**']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Версия и проверка файлов
+        id: meta
+        run: |
+          VERSION="${GITHUB_REF_NAME#upload/}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cd release
+          sha256sum -c "SHA256SUMS-$VERSION.txt"
+          if [[ "$VERSION" == *-* ]]; then echo "pre=--prerelease" >> "$GITHUB_OUTPUT"; else echo "pre=--latest" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Создать выпуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          NOTES=release/notes.md
+          [ -f "$NOTES" ] || echo "Revit Simple $VERSION" > "$NOTES"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" release/* --clobber
+          else
+            gh release create "v$VERSION" release/RevitSimple-Setup-*.exe release/payload-*.zip release/SHA256SUMS-*.txt release/release-*.json \
+              --target main --title "Revit Simple $VERSION" --notes-file "$NOTES" ${{ steps.meta.outputs.pre }}
+          fi
+
+      - name: Удалить временную ветку
+        if: always()
+        run: git push origin --delete "${GITHUB_REF_NAME}"
